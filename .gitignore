@@ -1,0 +1,27 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Local environments, caches and upstream checkouts
+.venv
+.uv-cache/
+.uv-python/
+.references/
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Experimental inputs, generated results and credentials
+/data/
+*.emd
+*.npz
+*.hspy
+.env
+.env.*
+!.env.example
