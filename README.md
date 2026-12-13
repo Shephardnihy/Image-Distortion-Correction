@@ -71,11 +71,54 @@ Adjacent and direct pair fits batch independently where allowed. Sequential refi
 
 The full and central 128 × 128 FFT panels share a log₁₀ magnitude scale. The lower limit is the pooled 30th percentile across both full spectra. The upper limit is 0.08 log₁₀ units above the highest value, giving roughly 20% magnitude headroom.
 
+## Fit scan displacement models
+
+```python
+from image_distortion_correction import DisplacementConfig, JointRegistration, RasterTiming, RegistrationConfig
+
+model = DisplacementConfig(
+    model="temporal_fourier",
+    timing=RasterTiming(dwell=2e-6, flyback=100e-6),
+    vibration_frequencies=(60.0, 120.0),
+)
+result = JointRegistration(
+    RegistrationConfig(displacement=model, accumulate=False), device="cuda",
+).fit(frames)
+```
+
+The model parameters start fresh for each stack and are fitted from image agreement. Each pairwise solve fits its own coefficients and carries them across pyramid levels. The solver samples the model as a pull field and uses the same NCC, overlap check, Dirichlet energy, target updates, and shared bias correction as the dense solver. With adjacent accumulation or predictor initialization, the model contributes an additive offset to the initialized pull field on the target lattice. The C++ reference multigrid gradient smoother applies to dense solves, including the shared correction. Parameterized solves use conjugate gradients with parameter-space scaling and Armijo search.
+
+| Model | Fitted representation |
+| --- | --- |
+| `dense` | Two offsets per pixel on the current grid. This is the default. |
+| `rigid_line` | One x/y translation per raster row. |
+| `affine_line` | One x/y translation and one x/y slope across each raster row. |
+| `temporal_bspline` | Open uniform cubic B-spline in raster time. |
+| `temporal_fourier` | Cubic B-spline plus sine and cosine amplitudes at specified frequencies. |
+| `temporal_siren` | Sine-activated coordinate network taking raster time. |
+| `spatial_idir` | IDIR-style sine-activated coordinate network taking normalized x/y. |
+| `temporal_gaussian` | Normalized Gaussian basis with fitted amplitudes, centers, and log widths. |
+| `spatial_gaussian` | GaussianDIR-style displacement blend on a regular x/y lattice, with fixed centers and widths and fitted amplitudes. |
+| `hybrid` | Spline and Fourier components plus a penalized per-line translation or dense residual. Set `hybrid_residual="dense"` for the latter. |
+
+Temporal models assume a forward raster. With timing metadata, each sample has time `y * (W * dwell + flyback) + x * dwell`. Without metadata the solver uses normalized raster time over the first through last acquired pixel. Explicit vibration frequencies are in Hz with timing metadata and cycles per raster without it. The default frequency bank uses 1, 2, 4, and 8 cycles per raster. Gaussian widths start at `gaussian_width` center spacings. The temporal Gaussian model computes its basis in blocks to limit working memory.
+
+Each level reports `parameters_per_frame` for the solve, excluding any initialized base field. The result reports synchronized elapsed time and peak CUDA allocation.
+
 ## Validation
 
 ```powershell
 uv run pytest -q
 ```
+
+Compare the model families with a known synthetic affine-per-line distortion or the local three-frame STEM pilot cache.
+
+```powershell
+uv run python tools/benchmark_displacement_models.py --iterations 40
+uv run python tools/benchmark_displacement_models.py --inputs data/pilot_inputs.npz --iterations 12
+```
+
+Both runs use two pyramid levels, a fixed first reference, and direct fits. Bias reduction and target updates are available through the registration configuration. The synthetic run reports endpoint error against the known field. The pilot run reports image agreement and coverage because the real displacement is unknown. See [the displacement model comparison](docs/displacement-models.md) for timings, peak memory, and fit metrics.
 
 Notebook 03 checks the native SciPy replay against the wrapper and audits the Float32 nearest-neighbor replay before assessing estimated fields. It reports full-image and interior relative L2, mean and 95th percentile endpoint error for each frame, signed axis errors, and edge coverage. A comparison passes when the image and every corresponding field pass the frozen limits.
 

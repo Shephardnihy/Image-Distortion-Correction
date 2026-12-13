@@ -1,7 +1,7 @@
 """Joint coarse-to-fine registration of repeated scans of a static specimen."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite
 from time import perf_counter
 from typing import Literal
@@ -11,6 +11,7 @@ from torch import Tensor
 
 from .bias_correction import reduce_bias
 from .deformation import compose, resize_field
+from .displacement_models import DisplacementConfig, ParameterizedField
 from .losses import GaussGrid, registration_loss, weak_ncc_value_grad
 from .optimization import OptimizationHistory, OptimizerConfig, minimize, screened_laplacian
 from .pyramid import default_levels, image_pyramid, preprocess, restrict_field
@@ -44,6 +45,7 @@ class RegistrationConfig:
 
     initial_reference: Literal["first", "mean"] = "first"
     return_aligned: bool = False
+    displacement: DisplacementConfig = field(default_factory=DisplacementConfig)
 
     def __post_init__(self):
         if self.initial_reference not in {"first", "mean"}:
@@ -73,6 +75,7 @@ class LevelDiagnostics:
     size: tuple[int, int]
     regularization_weight: float
     history: OptimizationHistory
+    parameters_per_frame: int | None = None
 
 
 @dataclass
@@ -201,6 +204,10 @@ class JointRegistration:
         self._validate_levels(refinements, shape)
         all_levels = tuple(sorted(set(levels + refinements)))
         is_cpp = config.discretization == "quocmesh"
+        field_model = None
+        if config.displacement.model != "dense":
+            field_model = ParameterizedField(config.displacement, shape, source)
+        parameter_optimizer = replace(config.optimizer, reference_schedule=False)
 
         def prepare(batch: Tensor) -> Tensor:
             return preprocess(
@@ -236,6 +243,8 @@ class JointRegistration:
                 operation: str,
             ) -> Tensor:
                 offsets = restrict_field(initialization, sizes[0]) if is_cpp else initialization
+                base = offsets
+                parameters = field_model.initial(len(indices)) if field_model is not None else None
                 frame_range = slice(indices[0], indices[-1] + 1)
                 for size in sizes:
                     offsets = resize_field(offsets, size)
@@ -255,17 +264,57 @@ class JointRegistration:
                                 quadrature=quadrature, min_overlap=config.min_overlap,
                             )
 
-                    offsets, trace = minimize(
-                        offsets,
-                        lambda current: registration_loss(
+                    def objective(current: Tensor):
+                        return registration_loss(
                             reference, moving, current, level_weight,
                             min_overlap=config.min_overlap, ncc=config.discretization,
-                        ),
-                        config.optimizer,
-                        precondition=screened_laplacian(offsets, level_weight),
-                        value_grad=value_grad,
-                    )
-                    record(LevelDiagnostics(stage_number, operation, indices, size, level_weight, trace))
+                        )
+
+                    if field_model is None:
+                        offsets, trace = minimize(
+                            offsets, objective, config.optimizer,
+                            precondition=screened_laplacian(offsets, level_weight), value_grad=value_grad,
+                        )
+                        parameter_count = 2 * size[0] * size[1]
+                    else:
+                        level_base = resize_field(base, size)
+                        sample = field_model.sampler(size)
+
+                        def decode(current: Tensor) -> Tensor:
+                            return level_base + sample(current)
+
+                        def parameter_objective(current: Tensor):
+                            terms = objective(decode(current))
+                            penalty = field_model.penalty(current)
+                            terms.total = terms.total + penalty
+                            terms.regularization = terms.regularization + penalty
+                            return terms
+
+                        parameter_value_grad = None
+                        if value_grad is not None:
+                            def parameter_value_grad(current: Tensor):
+                                with torch.enable_grad():
+                                    current = current.detach().requires_grad_()
+                                    decoded = decode(current)
+                                    penalty = field_model.penalty(current)
+                                    terms, derivative = value_grad(decoded)
+                                    energy = (decoded * derivative).sum() + penalty.sum()
+                                    gradient, = torch.autograd.grad(energy, current)
+                                return replace(
+                                    terms, total=terms.total + penalty.detach(),
+                                    regularization=terms.regularization + penalty.detach(),
+                                ), gradient
+
+                        parameters, trace = minimize(
+                            parameters, parameter_objective, parameter_optimizer,
+                            precondition=field_model.precondition, value_grad=parameter_value_grad,
+                        )
+                        offsets = decode(parameters)
+                        parameter_count = field_model.parameter_count
+
+                    record(LevelDiagnostics(
+                        stage_number, operation, indices, size, level_weight, trace, parameter_count,
+                    ))
                 return resize_field(offsets, shape)
 
             if config.accumulate and (adjacent is None or not config.reuse_adjacent):
@@ -326,6 +375,7 @@ class JointRegistration:
                 )
                 record(LevelDiagnostics(
                     stage_number, "shared", tuple(range(count)[included]), shape, 0, trace,
+                    2 * shape[0] * shape[1],
                 ))
 
             average_fields = active_fields
