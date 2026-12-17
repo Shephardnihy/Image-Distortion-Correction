@@ -1,0 +1,9 @@
+dataset,stack,correlation,Eu X RMS or Cs boundary fluctuation,Eu Y RMS
+EuAl4_example_1,residual_local/nearest.tif,0.8534912,0.2731548822767765,0.2494134621121826
+EuAl4_example_1,residual_local/corrected.tif,0.8758775,0.24950494711809515,0.2145139792349681
+EuAl4_example_1,timed_dense/corrected.tif,0.96864104,0.1069297346270377,0.08810886717627059
+EuAl4_example_1,timed_dense/bilinear.tif,0.96466494,0.12112793310385765,0.0952091796961908
+CsV3Sb5 LowRes,residual_local/nearest.tif,0.733654594324461,533.4025,
+CsV3Sb5 LowRes,residual_local/corrected.tif,0.755287687441646,502.01276,
+CsV3Sb5 LowRes,timed_dense/corrected.tif,0.7788228960208637,817.048,
+CsV3Sb5 LowRes,timed_dense/bilinear.tif,0.6733149920793065,896.9426,
