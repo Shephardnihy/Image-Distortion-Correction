@@ -35,7 +35,7 @@ def correct(a, field, profile=None):
     return b
 
 
-def run(full, edge=False, paired=False, morphology=False, study=None, motion_options=None):
+def run(full, edge=False, paired=False, morphology=False, study=None, motion_options=None, train_columns=None):
     folder = Path("data/CsV3Sb5 LowRes" if morphology else "data/EuAl4_example_1")
     a = tif.imread(folder/("Stack.tif" if morphology else "PyImage_aligned.tif")).astype("f")
     n,h,w = a.shape
@@ -64,6 +64,8 @@ def run(full, edge=False, paired=False, morphology=False, study=None, motion_opt
         cols = np.r_[0:60,110:185,235:320,370:660,730:w]
     if morphology and not full:
         cols = np.r_[0:155,245:365,455:680,770:w]
+    if train_columns is not None:
+        cols = np.asarray(train_columns)
     center, scale = (24000, 8000) if morphology else (31000,2500)
     data = torch.tensor((a-center)/scale,device='cuda')
     # Seed some first-layer sine frequencies from training pixels alone.
