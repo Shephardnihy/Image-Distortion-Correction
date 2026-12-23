@@ -1,18 +1,17 @@
 """Compare fit_model joint solvers on real stacks and seeded displacement injections."""
 import argparse
 import csv
-import tempfile
 from functools import lru_cache
 from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.signal import fftconvolve
 import tifffile as tif
 import torch
 
 from image_distortion_correction.models import fit_model
-from score_pyramid import stats
 
 MODELS = ("joint_local", "joint_spectral", "joint_jitter", "joint_lowrank")
 FILES = {"EuAl4": "EuAl4_example_1/PyImage_aligned.tif", "CsV3Sb5": "CsV3Sb5 LowRes/Stack.tif"}
@@ -86,6 +85,41 @@ def score_synthetic(corrected, fields, truth, case):
     return metrics, spectra
 
 
+def real_scores(stack, case):
+    """Score the original benchmark regions directly on the corrected stack."""
+    if not np.isfinite(stack).all():
+        raise ValueError("Nonfinite corrected stack")
+    if case == "CsV3Sb5":
+        assert stack.shape == (24, 1024, 1024)
+        band = gaussian_filter(stack[:, 50:-50, 540:940], (0, 2, 2))
+        assert band.min() > 0
+        roi = stack[:, 80:944, 100:480]
+        halves = [roi[k::2].mean(0) for k in (0, 1)]
+        filtered = [(gaussian_filter(m, 3) - gaussian_filter(m, 20)).ravel() for m in halves]
+        return np.corrcoef(filtered)[0, 1], np.sqrt(band.var(0).mean()), ""
+
+    assert stack.shape == (29, 953, 981)
+    roi = stack[:, 26:926, 40:940]
+    assert roi.min() > 0
+    # Recover displacement from the phases at the two EuAl4 Bragg peaks.
+    peaks = np.array([[37, -35], [26, 64]]) / 900
+    y, x = np.indices((900, 900))
+    window = np.hanning(61).astype("f")
+    kernel = np.outer(window, window)[None]
+    phases = []
+    for u, v in peaks:
+        z = (roi - 31000) * np.exp(-2j*np.pi*(u*x + v*y)).astype("complex64")
+        z = fftconvolve(z, kernel, mode="valid", axes=(1, 2))[:, ::15, ::15]
+        phases.append(np.angle(z.mean(0) * z.conj()) / (2*np.pi))
+    shifts = np.einsum("ij,jtyx->ityx", np.linalg.inv(peaks), phases)
+    filtered = gaussian_filter(roi, (0, 1, 1)) - gaussian_filter(roi, (0, 10, 10))
+    r = filtered.reshape(len(roi), -1)
+    r -= r.mean(1, keepdims=True)
+    other = r.sum(0) - r
+    ncc = (r*other).sum(1) / (np.linalg.norm(r, axis=1)*np.linalg.norm(other, axis=1))
+    return ncc.mean(), *shifts.std((1, 2, 3))
+
+
 def run(case, key, device):
     if case in FILES:
         a = tif.imread(Path("data")/FILES[case]).astype("f")
@@ -107,11 +141,8 @@ def run(case, key, device):
         corrected, fields = result.corrected, result.fields
     spectra = []
     if case in FILES:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp)/"corrected.tif"
-            tif.imwrite(path, corrected, photometric="minisblack")
-            _, (corr, other, dy) = stats(path, case == "CsV3Sb5")
-            metrics.update(correlation=corr, boundary_or_x=other, y=dy)
+        corr, other, dy = real_scores(corrected, case)
+        metrics.update(correlation=corr, boundary_or_x=other, y=dy)
     else:
         info, spectra = score_synthetic(corrected, fields, truth, case)
         metrics.update(info)

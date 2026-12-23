@@ -31,7 +31,7 @@ One full fit per stack and method on an RTX 4080 SUPER, PyTorch 2.8.0+cu128. Wal
 | Wavelet | .7340 | 564 | 18.14 | 412 |
 | Low rank | .6790 | 553 | 6.89 | 597 |
 
-[Scoring implementation](../tools/score_pyramid.py) uses filtered leave-one-out correlation and residual lattice displacement from two Bragg phases for EuAl₄. CsV₃Sb₅ uses filtered odd/even interior means and temporal intensity fluctuation at the boundary. These are consistency measures. The true specimen and displacement are unknown. Peak memory is PyTorch's maximum allocated GPU memory during each fit, including dense export. Local and spectral use 1,200 base updates on EuAl₄ and 1,800 on CsV₃Sb₅. Wavelet adds two stages of 180 updates. Low rank uses 1,500 updates on both.
+[Scoring implementation](../tools/benchmark_lowrank.py) uses filtered leave-one-out correlation and residual lattice displacement from two Bragg phases for EuAl₄. CsV₃Sb₅ uses filtered odd/even interior means and temporal intensity fluctuation at the boundary. These are consistency measures. The true specimen and displacement are unknown. Peak memory is PyTorch's maximum allocated GPU memory during each fit, including dense export. Local and spectral use 1,200 base updates on EuAl₄ and 1,800 on CsV₃Sb₅. Wavelet adds two stages of 180 updates. Low rank uses 1,500 updates on both.
 
 ## Recoverable row frequencies
 

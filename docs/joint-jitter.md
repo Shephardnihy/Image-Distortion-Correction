@@ -1,6 +1,6 @@
 # Joint specimen registration with optional wavelet jitter
 
-Run from the project root with the project environment on a CUDA machine. The two experimental TIFFs and existing expanded checkpoints live under data. If the basis_more checkpoints are missing, run the basis_more case in tools/run_capacity.py first.
+The [original study scripts](https://github.com/Shephardnihy/Image-Distortion-Correction/tree/a74967f7782600d307c6084a9b75e2559751132a/tools) are archived at commit `a74967f`. Run the commands below from that revision on a CUDA machine with the two experimental TIFFs. Generate missing basis_more checkpoints with tools/run_capacity.py first. For current full-stack fits, use [notebook 07](../notebooks/07_model_comparison.ipynb).
 
 ~~~powershell
 python tools/train_jitter_base.py

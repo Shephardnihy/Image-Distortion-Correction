@@ -39,4 +39,4 @@ We withheld columns 110–149, 320–359 and 690–729 with 14-column guards fro
 
 The minimum Jacobian of the additional local map was 0.87 on EuAl₄ and 0.42 on CsV₃Sb₅. Inspect compression near the boundary before measuring shape. No result demonstrates the physical origin of the 145-cycle feature.
 
-[Experiment code](../tools/residual_study.py) · [Complete metrics](../data/residual_study.csv) · [EuAl₄ local stack](../data/EuAl4_example_1/residual_local/corrected.tif) · [CsV₃Sb₅ local stack](../data/CsV3Sb5%20LowRes/residual_local/corrected.tif)
+[Experiment code](https://github.com/Shephardnihy/Image-Distortion-Correction/blob/a74967f7782600d307c6084a9b75e2559751132a/tools/residual_study.py) · [Complete metrics](../data/residual_study.csv) · [EuAl₄ local stack](../data/EuAl4_example_1/residual_local/corrected.tif) · [CsV₃Sb₅ local stack](../data/CsV3Sb5%20LowRes/residual_local/corrected.tif)

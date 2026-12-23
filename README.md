@@ -36,7 +36,7 @@ corrected, fields = result.corrected, result.fields
 
 For [progressive low-rank motion](docs/lowrank.md), use `fit_model(stack, "joint_lowrank", rank=32, steps=1500)`. The benchmark compares recovery of known motion, registration quality and runtime with the other three joint models.
 
-Use `preset="CsV3Sb5"` for the morphology example or omit the preset to normalize other stacks by their mean and standard deviation. The catalog fits full images. The original study scripts retain their held-out columns and penalty sweeps.
+Use `preset="CsV3Sb5"` for the morphology example or omit the preset to normalize other stacks by their mean and standard deviation. The catalog fits full images. The [original study scripts](https://github.com/Shephardnihy/Image-Distortion-Correction/tree/a74967f7782600d307c6084a9b75e2559751132a/tools) document the held-out columns and penalty sweeps.
 
 The current benchmark selects the first 20 frames from the example HAADF stack. The original notebook lists this signal as `data[5]`. The current reader can order signals differently, so preparation checks the name, dimensions, and original intensities. Save the [example EMD](https://owncloud.gwdg.de/index.php/s/hb7QFFl2EswRpZA/download) as `data/example.emd`. Its SHA-256 is `fb678bf5249375545bf135e554d122026fd5c8f7d09a212d80e0a47879605961`.
 
