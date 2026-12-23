@@ -1,14 +1,12 @@
 """EuAl4 joint specimen and motion fit. Default uses same held-out strips as smooth_xy."""
 import argparse
 from time import perf_counter
-from image_distortion_correction.patch_loss import patch_loss
+from image_distortion_correction.specimen_fit import train_base
 from pathlib import Path
 import numpy as np
 import torch
 import tifffile as tif
-from scipy.ndimage import map_coordinates, maximum_filter
-from image_distortion_correction.joint_specimen import JointSpecimen
-from image_distortion_correction.shared_row import SharedRowINR
+from scipy.ndimage import map_coordinates
 
 
 
@@ -48,17 +46,9 @@ def run(full, edge=False, paired=False, morphology=False, study=None, motion_opt
         out = folder / study
     out.mkdir(exist_ok=True)
     timed = study in ("pyramid", "timed_single")
-    pyramid = study == "pyramid"
     if timed:
         torch.cuda.synchronize()
         start = perf_counter()
-    torch.manual_seed(42)
-    model = JointSpecimen(n,h).cuda()
-    if motion_options:
-        # Preserve the specimen initialization and the pixel sampling stream.
-        with torch.random.fork_rng(devices=[]):
-            torch.random.default_generator.manual_seed(42)
-            model.motion = SharedRowINR(2*n,h,**motion_options).cuda()
     cols = np.arange(w) if full else np.r_[20:240:4,400:620:4,780:960:4]
     if paired and not full:
         cols = np.r_[0:60,110:185,235:320,370:660,730:w]
@@ -67,100 +57,11 @@ def run(full, edge=False, paired=False, morphology=False, study=None, motion_opt
     if train_columns is not None:
         cols = np.asarray(train_columns)
     center, scale = (24000, 8000) if morphology else (31000,2500)
-    data = torch.tensor((a-center)/scale,device='cuda')
-    # Seed some first-layer sine frequencies from training pixels alone.
-    seed = np.zeros((h,w))
-    seed[:,cols] = a.mean(0)[:,cols]-center
-    power = abs(np.fft.rfft2(seed*np.outer(np.hanning(h),np.hanning(w))))
-    fy,fx = np.where(power==maximum_filter(power,5))
-    freqs = np.stack([fx/w,np.fft.fftfreq(h)[fy]],1)
-    good = np.flatnonzero((np.linalg.norm(freqs,axis=1)<.16)&(np.linalg.norm(freqs,axis=1)>.02))
-    if morphology:
-        good = np.flatnonzero((fx+abs(np.fft.fftfreq(h)[fy])>0) & (np.linalg.norm(freqs,axis=1)<.05))
-    top = good[np.argsort(power[fy,fx][good])[-24:]]
-    with torch.no_grad():
-        if morphology:
-            model.first.weight.mul_(.15)
-        model.first.weight[:48].copy_(torch.tensor(np.repeat(freqs[top],2,0)*1000*np.pi))
-    m = model.motion
-    opt = torch.optim.Adam([
-        dict(params=model.first.parameters(),lr=.025),
-        dict(params=[*model.hidden.parameters(),*model.output.parameters()],lr=.001),
-        dict(params=[*m.slow.parameters(),*m.fast.parameters()],lr=.00035),
-        dict(params=[m.rigid,*m.weights],lr=.04 if morphology else .012)])
+    model, profile_params, history = train_base(
+        a, cols, center, scale, device="cuda", steps=1800 if morphology or not paired else 1200,
+        edge=edge, morphology=morphology, motion_options=motion_options, study=study, verbose=True)
     if edge:
-        # Shared smooth profile, zero mean across columns and frames.
-        axis = (torch.arange(w,device="cuda")+.5)/w
-        modes = torch.cos(torch.pi*axis[:,None]*torch.arange(1,19,device="cuda"))
-        shape = torch.nn.Parameter(torch.randn(18,device="cuda")*.03)
-        amplitude = torch.nn.Parameter(torch.zeros(n,device="cuda"))
-        opt.add_param_group(dict(params=[shape,amplitude],lr=.025))
-    steps = 1200 if paired else 1800
-    if morphology:
-        steps = 1800
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt,steps)
-    columns = torch.tensor(cols,device='cuda')
-    if morphology:
-        torch.manual_seed(43)
-    use_patch = study in ("patch_validation","patch_full")
-    rng = torch.Generator(device="cuda").manual_seed(77)
-    allowed = torch.zeros(w,device="cuda",dtype=torch.bool)
-    allowed[columns] = True
-    history = []
-    if pyramid:
-        # Keep displacement and specimen coordinates in full-resolution pixels.
-        if not (full and paired and edge):
-            raise ValueError("Pyramid study requires full-stack profile fit")
-        levels = {1:data}
-        for factor in (2,4,8):
-            levels[factor] = torch.nn.functional.interpolate(
-                data[:,None], size=(h//factor,w//factor), mode="bilinear",
-                align_corners=False,antialias=True)[:,0]
-    for i in range(steps):
-        if pyramid:
-            stage = min(3, i*5//steps)
-            factor = (8,4,2,1)[stage]
-            level = levels[factor]
-            hh,ww = level.shape[-2:]
-            f,r,c = [torch.randint(k,(32768,),device='cuda') for k in (n,hh,ww)]
-            yy,xx = (r+.5)*(h/hh)-.5,(c+.5)*(w/ww)-.5
-            rigid,slow,fast = model.components()
-            field = rigid + slow*(stage>=1) + fast*(stage>=3)
-            profile = (amplitude-amplitude.mean())[:,None]*(modes@shape)*(stage>=2)
-            ry,cx = yy.long().clamp(0,h-2),xx.long().clamp(0,w-2)
-            shift = torch.lerp(field[:,f,ry],field[:,f,ry+1],yy-ry)
-            scan = torch.lerp(profile[f,cx],profile[f,cx+1],xx-cx)
-            pred = model.specimen(torch.stack((xx+shift[0]+scan, yy+shift[1]),1))
-        else:
-            f,r,j = [torch.randint(k,(32768,),device="cuda") for k in (n,h,len(cols))]
-            c = columns[j]
-        if edge and not pyramid:
-            field = sum(model.components())
-            profile = (amplitude-amplitude.mean())[:,None]*(modes@shape)
-            xy = torch.stack((c+field[0,f,r]+profile[f,c],r+field[1,f,r]),1)
-            pred = model.specimen(xy)
-        elif not pyramid:
-            pred,field = model(f,r,c)
-        slope = field.diff(dim=2)
-        target = level if pyramid else data
-        loss = (pred-target[f,r,c]).square().mean() + .01*slope.square().mean()
-        loss = loss + 3*torch.relu(slope.abs()-.22).square().mean()+(.000003 if morphology else .0005)*field.square().mean()
-        if edge:
-            loss = loss + .3*profile.diff(dim=1).square().mean()
-        if use_patch and i>=200:
-            local = patch_loss(data,field,profile,allowed,rng,size=24 if i%2 else 40)
-            loss = loss + (.12 if morphology else .5)*local
-        opt.zero_grad()
-        loss.backward()
-        if i<100:
-            m.zero_grad(set_to_none=True)
-            if edge:
-                amplitude.grad = shape.grad = None
-        opt.step()
-        scheduler.step()
-        history.append(loss.detach())
-        if (i+1)%300==0:
-            print(i+1,torch.stack(history[-100:]).mean().item(),field.std().item(),flush=True)
+        shape, amplitude, modes = profile_params
     with torch.no_grad():
         parts = [p.cpu().numpy() for p in model.components()]
         xy = torch.cartesian_prod(torch.arange(h),torch.arange(w)).flip(1).float().cuda()
@@ -178,7 +79,7 @@ def run(full, edge=False, paired=False, morphology=False, study=None, motion_opt
         np.save(out/'profile.npy',offset)
     tif.imwrite(out/'specimen.tif',specimen_image)
     torch.save(model.state_dict(),out/'model.pt')
-    np.savez(out/'fields.npz',rigid=parts[0],slow=parts[1],fast=parts[2],loss=torch.stack(history).cpu().numpy())
+    np.savez(out/'fields.npz',rigid=parts[0],slow=parts[1],fast=parts[2],loss=history)
     if timed:
         return
     if paired:
@@ -217,11 +118,3 @@ if __name__ == '__main__':
         run(True,True,True)
     else:
         run(args.full)
-
-
-
-
-
-
-
-

@@ -1,0 +1,21 @@
+{
+  "version": 1, "seed": 20419, "size": 1024, "frames": 20, "fov_A": 100,
+  "reference_A": 160, "reference_size": 2048, "phonons": 16,
+  "stem": {
+    "energy_eV": 200000, "convergence_mrad": 25, "haadf_mrad": [60, 200],
+    "defocus_A": 0, "Cs_A": 0, "temperature_K": 300,
+    "parametrization": "lobato", "projection": "finite",
+    "potential_step_A": 0.038,
+    "STO": {"a_A": 3.905, "cells_z": 26, "slice_A": 1.9525,
+            "msd_A2": {"Sr": 0.00785, "Ti": 0.00556, "O": 0.00958}},
+    "hBN": {"a_A": 2.504, "cell_z_A": 6, "slice_A": 6, "debye_K": 1900}
+  },
+  "dwell_s": 0.000001, "flyback_s": 0.0001,
+  "angles": {"STO": [0,5,10,15,20,25,30,45], "hBN": [0,5,10,15,20,25,30]},
+  "doses": [100,300,1000,3000,10000,30000,100000,null],
+  "frequencies": [60,120,180,300], "wander_s": 0.1,
+  "regimes": {
+    "stable": [0.03,5,2,2], "drift": [0.5,10,5,3], "vibration": [0.05,10,30,3],
+    "jitter": [0.05,10,5,25], "unstable": [0.4,40,25,20]
+  }
+}

@@ -23,6 +23,20 @@ uv run --group notebooks jupyter lab
 | [01 · Reference capture](notebooks/01_reference_capture.ipynb) | Prepare the exact TIFF and original EMD inputs, reuse a native calculation, and cache stage data and the wrapper mean. |
 | [02 · GPU registration](notebooks/02_gpu_registration.ipynb) | Load or run PyTorch. Explore raw and warped frames, the reconstruction, valid coverage, comparable component maps, convergence, and Hann-windowed FFTs. |
 | [03 · Numerical comparison](notebooks/03_numerical_comparison.ipynb) | Replay the reference sampler, freeze provisional limits, report image and field error, and plot the worst frames. |
+| [07 · Compare stack models](notebooks/07_model_comparison.ipynb) | Choose from seven shortlisted models, inspect training curves and export corrected stacks and pull fields. |
+
+Use the [model dictionary](src/image_distortion_correction/models.py) with the notebooks dependency group. Each call fits the supplied grayscale stack from scratch. The notebook defaults to SIREN. `MODEL_METHODS` keeps seven options based on the [stack comparisons](docs/project-summary.md) and [jitter study](docs/joint-jitter.md). Earlier experiments remain accessible through `ALL_MODEL_METHODS` in the same module. To compare three methods, set `selected = ["Berkels", "SIREN", "Joint + Wavelet"]` in section 2.
+
+```python
+from image_distortion_correction.models import MODEL_METHODS, fit_model
+
+result = fit_model(stack, MODEL_METHODS["Joint + Wavelet"], preset="EuAl4")
+corrected, fields = result.corrected, result.fields
+```
+
+For [progressive low-rank motion](docs/lowrank.md), use `fit_model(stack, "joint_lowrank", rank=32, steps=1500)`. The benchmark compares recovery of known motion, registration quality and runtime with the other three joint models.
+
+Use `preset="CsV3Sb5"` for the morphology example or omit the preset to normalize other stacks by their mean and standard deviation. The catalog fits full images. The original study scripts retain their held-out columns and penalty sweeps.
 
 The current benchmark selects the first 20 frames from the example HAADF stack. The original notebook lists this signal as `data[5]`. The current reader can order signals differently, so preparation checks the name, dimensions, and original intensities. Save the [example EMD](https://owncloud.gwdg.de/index.php/s/hb7QFFl2EswRpZA/download) as `data/example.emd`. Its SHA-256 is `fb678bf5249375545bf135e554d122026fd5c8f7d09a212d80e0a47879605961`.
 

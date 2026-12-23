@@ -1,7 +1,6 @@
 """Run after train_jitter_base.py (validation) or run_capacity.py (full)."""
 import argparse
 import copy
-import math
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +8,7 @@ import tifffile as tif
 import torch
 
 from image_distortion_correction.jitter import JitterSpecimen
+from image_distortion_correction.specimen_fit import refine
 from eual4_joint import correct
 from train_jitter_base import columns
 
@@ -27,48 +27,6 @@ def load_base(src, size, device):
         np.testing.assert_allclose(profile.cpu(), edge["profile"], atol=2e-5)
         np.testing.assert_allclose(field.cpu(), sum(parts[k] for k in ("rigid","slow","fast")), atol=2e-4)
     return model
-
-
-def refine(model, data, cols, morph, stage, penalty, steps=180):
-    joint = stage != "frozen"
-    jitter = stage != "control"
-    model.requires_grad_(joint)
-    model.jitter.requires_grad_(jitter)
-    model.zero_grad(set_to_none=True)
-    model.jitter.restart()
-    net = model.net
-    if joint:
-        opt = torch.optim.Adam([
-            dict(params=net.first.parameters(), lr=.001),
-            dict(params=[*net.hidden.parameters(), *net.output.parameters()], lr=.00004),
-            dict(params=[*net.motion.slow.parameters(), *net.motion.fast.parameters()], lr=.000015),
-            dict(params=[net.motion.rigid, *net.motion.weights], lr=.0016 if morph else .00048),
-            dict(params=[model.shape, model.amplitude], lr=.001)])
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
-    n, h, _ = data.shape
-    device = data.device
-    rng = torch.Generator(device=device).manual_seed(81 if joint else 80)
-    f = torch.arange(n, device=device).repeat_interleave(h).repeat(3)
-    r = torch.arange(h, device=device).repeat(3*n)
-    history = []
-    for i in range(steps):
-        if joint:
-            opt.zero_grad(set_to_none=True)
-        c = cols[torch.randint(len(cols), f.shape, generator=rng, device=device)]
-        pred, field, profile = model(f, r, c)
-        slope = field.diff(dim=2)
-        mse = (pred-data[f,r,c]).square().mean()
-        loss = mse + .01*slope.square().mean() + 3*torch.relu(slope.abs()-.22).square().mean()
-        loss = loss + (.000003 if morph else .0005)*field.square().mean() + .3*profile.diff(dim=1).square().mean()
-        loss.backward()
-        if jitter:
-            rate = (.16 if morph else .08) * (.51 + .49*math.cos(math.pi*i/steps))
-            model.jitter.step(rate, penalty)
-        if joint:
-            opt.step()
-            scheduler.step()
-        history.append(mse.detach())
-    return torch.stack(history).cpu().numpy()
 
 
 @torch.no_grad()
@@ -117,6 +75,3 @@ if __name__ == "__main__":
     args = parser.parse_args()
     for morph in (False, True):
         run(morph, args.full, args.device, args.sparse)
-
-
-
